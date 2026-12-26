@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La graine</title>
+<style>
+  html,body{margin:0;overflow:hidden;background:#03121a;color:#bff6ee;font-family:Georgia,serif}
+  p{position:fixed;top:16px;left:0;right:0;text-align:center;margin:0;pointer-events:none}
+</style>
+<script type="importmap">
+{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<p id="aide">Touche la graine (ou clique dessus)</p>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
+
+// Le décor
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x03121a);
+scene.fog = new THREE.FogExp2(0x03121a, 0.11);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 60);
+camera.position.set(0, 1.5, 0.4);
+camera.lookAt(0, 1.2, -0.5);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer, { optionalFeatures: ['hand-tracking'] }));
+
+scene.add(new THREE.HemisphereLight(0x5fd8d0, 0x06140f, 1.2));
+
+const sol = new THREE.Mesh(new THREE.CircleGeometry(25, 48),
+  new THREE.MeshStandardMaterial({ color: 0x0a2a24, roughness: 1 }));
+sol.rotation.x = -Math.PI / 2;
+scene.add(sol);
+
+// Des troncs autour de toi
+const bois = new THREE.MeshStandardMaterial({ color: 0x1b2f33, roughness: 1 });
+for (let i = 0; i < 40; i++) {
+  const angle = Math.random() * Math.PI * 2, d = 4 + Math.random() * 12;
+  const tronc = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.4, 12, 8), bois);
+  tronc.position.set(Math.cos(angle) * d, 6, Math.sin(angle) * d);
+  scene.add(tronc);
+}
+
+// Les particules lumineuses
+const points = [];
+for (let i = 0; i < 500; i++) {
+  points.push((Math.random() - 0.5) * 14, Math.random() * 4, (Math.random() - 0.5) * 14);
+}
+const lucioles = new THREE.Points(
+  new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(points, 3)),
+  new THREE.PointsMaterial({ color: 0x7ffff0, size: 0.025 }));
+scene.add(lucioles);
+
+// La graine et son halo
+const graine = new THREE.Group();
+graine.position.set(0, 1.2, -0.45);
+const coeur = new THREE.Mesh(new THREE.SphereGeometry(0.05, 32, 32),
+  new THREE.MeshBasicMaterial({ color: 0xbffff4 }));
+const halo = new THREE.Mesh(new THREE.SphereGeometry(0.085, 32, 32),
+  new THREE.MeshBasicMaterial({ color: 0x35d6c8, transparent: true, opacity: 0.22, depthWrite: false }));
+const lumiere = new THREE.PointLight(0x55ffe8, 0.6, 6);
+graine.add(coeur, halo, lumiere);
+scene.add(graine);
+
+// La pousse (invisible au début)
+const pousse = new THREE.Group();
+const vert = new THREE.MeshStandardMaterial({ color: 0x6fe3a1, emissive: 0x1f7a55 });
+const tige = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.01, 0.18, 8), vert);
+tige.position.y = 0.09;
+pousse.add(tige);
+for (const cote of [-1, 1]) {
+  const feuille = new THREE.Mesh(new THREE.SphereGeometry(0.04, 16, 12), vert);
+  feuille.scale.set(1, 0.15, 0.5);
+  feuille.position.set(cote * 0.035, 0.17, 0);
+  feuille.rotation.z = cote * 0.5;
+  pousse.add(feuille);
+}
+pousse.position.set(0, 0.04, 0);
+pousse.scale.setScalar(0.001);
+graine.add(pousse);
+
+let eveillee = false;
+
+// Les mains (et les manettes, au cas où)
+const fabrique = new XRHandModelFactory();
+const mains = [], manettes = [];
+for (let i = 0; i < 2; i++) {
+  const main = renderer.xr.getHand(i);
+  main.add(fabrique.createHandModel(main, 'mesh'));
+  const manette = renderer.xr.getControllerGrip(i);
+  scene.add(main, manette);
+  mains.push(main);
+  manettes.push(manette);
+}
+
+const p = new THREE.Vector3();
+function touche(objet) {
+  if (!objet || !objet.visible) return false;
+  return objet.getWorldPosition(p).distanceTo(graine.position) < 0.1;
+}
+
+// Test à la souris, sans casque
+const rayon = new THREE.Raycaster();
+addEventListener('click', e => {
+  rayon.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera);
+  if (rayon.intersectObject(halo).length) eveillee = true;
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+renderer.setAnimationLoop(temps => {
+  const t = temps / 1000;
+  if (renderer.xr.isPresenting) {
+    if (mains.some(m => touche(m.joints['index-finger-tip'])) || manettes.some(touche)) eveillee = true;
+  }
+  halo.scale.setScalar(1 + Math.sin(t * 2) * 0.12);
+  lucioles.rotation.y = t * 0.02;
+  if (eveillee) {
+    lumiere.intensity = THREE.MathUtils.lerp(lumiere.intensity, 4, 0.03);
+    pousse.scale.setScalar(THREE.MathUtils.lerp(pousse.scale.x, 1, 0.02));
+    document.getElementById('aide').textContent = 'La graine s’éveille…';
+  }
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
